@@ -20,6 +20,12 @@ class UserPublic(BaseModel):
     headline: str | None
     bio: str | None
 
+    # Licensing. `license_active` is computed on the model, so the client never
+    # has to reimplement the expiry rule.
+    license_plan: str
+    license_expires_at: datetime | None
+    license_active: bool
+
 
 class TokenResponse(BaseModel):
     access_token: str

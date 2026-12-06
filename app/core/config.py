@@ -17,9 +17,14 @@ class Settings(BaseSettings):
     cors_origins: str = "http://localhost:3000,http://127.0.0.1:3000,http://localhost:3001,http://127.0.0.1:3001,http://localhost:3002,http://127.0.0.1:3002"
     environment: str = "development"
 
+    # Licensing. New accounts start on a trial of this length; set to 0 to
+    # issue perpetual licences instead (used for site-wide installs).
+    trial_period_days: int = Field(default=14, ge=0, le=3650)
+    license_purchase_url: str = "https://thantrajnana.com/pricing"
+
     arduino_cli_path: str = "arduino-cli"
     arduino_cli_timeout_seconds: int = Field(default=180, ge=10, le=900)
-    enable_device_upload: bool = False
+    enable_device_upload: bool = True
 
     model_config = SettingsConfigDict(
         env_file=".env",

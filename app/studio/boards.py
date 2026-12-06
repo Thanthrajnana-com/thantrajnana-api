@@ -46,4 +46,22 @@ SUPPORTED_BOARDS: dict[str, Board] = {
         family="esp32",
         fqbn="esp32:esp32:esp32c3",
     ),
+    "esp8266-nodemcu": Board(
+        id="esp8266-nodemcu",
+        name="NodeMCU 1.0 (ESP-12E)",
+        family="esp8266",
+        fqbn="esp8266:esp8266:nodemcuv2",
+    ),
+    "wemos-d1-mini": Board(
+        id="wemos-d1-mini",
+        name="WeMos D1 mini",
+        family="esp8266",
+        fqbn="esp8266:esp8266:d1_mini",
+    ),
+    "wemos-d1-r1": Board(
+        id="wemos-d1-r1",
+        name="WeMos D1 R1",
+        family="esp8266",
+        fqbn="esp8266:esp8266:d1",
+    ),
 }

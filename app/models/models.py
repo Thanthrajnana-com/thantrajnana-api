@@ -1,5 +1,5 @@
 import uuid
-from datetime import datetime
+from datetime import datetime, timezone
 
 from decimal import Decimal
 
@@ -27,7 +27,26 @@ class User(Base):
     headline: Mapped[str | None] = mapped_column(String(200))
     bio: Mapped[str | None] = mapped_column(Text)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+
+    # Licensing. The account is the licence: a plan plus an optional expiry.
+    # A null expiry is perpetual, which is what SITE licences use.
+    license_plan: Mapped[str] = mapped_column(String(20), default="TRIAL", nullable=False, index=True)
+    license_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    @property
+    def license_active(self) -> bool:
+        """True while the account may open the studio."""
+        if not self.is_active:
+            return False
+        if self.license_expires_at is None:
+            return True
+        expires_at = self.license_expires_at
+        # Rows written before the column was timezone-aware compare naively.
+        if expires_at.tzinfo is None:
+            expires_at = expires_at.replace(tzinfo=timezone.utc)
+        return expires_at > datetime.now(timezone.utc)
 
     enrollments: Mapped[list["Enrollment"]] = relationship(
         back_populates="student", cascade="all, delete-orphan", foreign_keys="Enrollment.student_id"
@@ -278,6 +297,11 @@ class StudioProject(Base):
     __tablename__ = "scratch_projects"
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uuid_str)
+    # Nullable so rows created before projects were owned still load; every
+    # new project is written with the authenticated user's id.
+    user_id: Mapped[str | None] = mapped_column(
+        Uuid(as_uuid=False), ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
     name: Mapped[str] = mapped_column(String(160), nullable=False, index=True)
     board_id: Mapped[str] = mapped_column(String(80), nullable=False, index=True)
     workspace_json: Mapped[str] = mapped_column(Text, nullable=False)
@@ -298,3 +322,105 @@ class WebScratchProject(Base):
     javascript_code: Mapped[str] = mapped_column(Text, nullable=False, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+
+class Agent(Base):
+    """A Thantrajnana Device Agent installation on a user's computer."""
+
+    __tablename__ = "agents"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uuid_str)
+    owner_id: Mapped[str | None] = mapped_column(
+        Uuid(as_uuid=False), ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    name: Mapped[str] = mapped_column(String(160), nullable=False, default="Thantrajnana Agent")
+    platform: Mapped[str] = mapped_column(String(40), nullable=False, default="unknown")
+    arch: Mapped[str] = mapped_column(String(40), nullable=False, default="unknown")
+    agent_version: Mapped[str] = mapped_column(String(40), nullable=False, default="0.0.0")
+    # Hash of the long-lived agent token so a database leak cannot impersonate an agent.
+    token_hash: Mapped[str | None] = mapped_column(String(255))
+    is_online: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    is_revoked: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    paired_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    devices: Mapped[list["Device"]] = relationship(
+        back_populates="agent", cascade="all, delete-orphan"
+    )
+
+
+class Device(Base):
+    """A board seen by an agent. Identity is (agent, hwid+port) as reported by the agent."""
+
+    __tablename__ = "agent_devices"
+    __table_args__ = (UniqueConstraint("agent_id", "device_key", name="uq_agent_device_key"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uuid_str)
+    agent_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("agents.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    device_key: Mapped[str] = mapped_column(String(300), nullable=False)
+    port: Mapped[str] = mapped_column(String(260), nullable=False)
+    description: Mapped[str] = mapped_column(String(260), nullable=False, default="")
+    hwid: Mapped[str] = mapped_column(String(260), nullable=False, default="")
+    board_id: Mapped[str | None] = mapped_column(String(80))
+    fqbn: Mapped[str | None] = mapped_column(String(120))
+    is_connected: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    agent: Mapped["Agent"] = relationship(back_populates="devices")
+
+
+class PairingCode(Base):
+    """Short-lived code an agent shows so a signed-in user can claim it."""
+
+    __tablename__ = "agent_pairing_codes"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uuid_str)
+    code: Mapped[str] = mapped_column(String(12), unique=True, index=True, nullable=False)
+    agent_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("agents.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    # Secret the agent presents when polling; never shown to the claiming user.
+    poll_secret_hash: Mapped[str] = mapped_column(String(255), nullable=False)
+    claimed_by_id: Mapped[str | None] = mapped_column(
+        Uuid(as_uuid=False), ForeignKey("users.id", ondelete="CASCADE")
+    )
+    claimed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class Job(Base):
+    """A compile/upload/serial job routed from the cloud to an agent."""
+
+    __tablename__ = "agent_jobs"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uuid_str)
+    owner_id: Mapped[str] = mapped_column(
+        Uuid(as_uuid=False), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    agent_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("agents.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    device_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("agent_devices.id", ondelete="SET NULL")
+    )
+    operation: Mapped[str] = mapped_column(String(30), nullable=False, index=True)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="PENDING", index=True)
+    board_id: Mapped[str | None] = mapped_column(String(80))
+    port: Mapped[str | None] = mapped_column(String(260))
+    source_code: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    progress: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    stdout: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    stderr: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    error: Mapped[str | None] = mapped_column(Text)
+    duration_ms: Mapped[int | None] = mapped_column(Integer)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )

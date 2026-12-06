@@ -3,6 +3,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.api.dependencies import get_current_user
+from app.api.licensing import initial_license_expiry
 from app.core.security import create_access_token, hash_password, verify_password
 from app.db.database import get_db
 from app.models import User
@@ -28,6 +29,8 @@ def register(payload: UserRegister, db: Session = Depends(get_db)) -> TokenRespo
         password_hash=hash_password(payload.password),
         role="STUDENT",
         avatar_initials=initials,
+        license_plan="TRIAL",
+        license_expires_at=initial_license_expiry(),
     )
     db.add(user)
     db.commit()
