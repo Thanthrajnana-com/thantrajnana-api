@@ -1,4 +1,4 @@
-"""Thantrajnana Device Agent wire protocol.
+"""Thanthrajnana Device Agent wire protocol.
 
 Every frame exchanged over the agent WebSocket uses one versioned envelope:
 

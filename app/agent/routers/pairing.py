@@ -52,7 +52,7 @@ def _as_aware(value: datetime | None) -> datetime | None:
 @router.post("/request", response_model=PairingRequestResponse, status_code=status.HTTP_201_CREATED)
 def request_pairing(payload: PairingRequest, db: Session = Depends(get_db)) -> PairingRequestResponse:
     agent = Agent(
-        name=payload.name.strip() or "Thantrajnana Agent",
+        name=payload.name.strip() or "Thanthrajnana Agent",
         platform=payload.platform,
         arch=payload.arch,
         agent_version=payload.agent_version,

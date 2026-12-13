@@ -113,7 +113,7 @@ def export_project(project_id: str, db: Session = Depends(get_db)) -> StreamingR
             "project.json",
             json.dumps(
                 {
-                    "app": "Thantrajnana Web Scratch Studio",
+                    "app": "Thanthrajnana Web Scratch Studio",
                     "version": 1,
                     "project_name": project.name,
                     "template_id": project.template_id,
@@ -124,7 +124,7 @@ def export_project(project_id: str, db: Session = Depends(get_db)) -> StreamingR
         )
         package.writestr(
             "README.md",
-            f"# {project.name}\n\nGenerated with Thantrajnana Web Scratch Studio.\n",
+            f"# {project.name}\n\nGenerated with Thanthrajnana Web Scratch Studio.\n",
         )
     archive.seek(0)
 

@@ -130,7 +130,7 @@ def create_job(
         job.status = protocol.JOB_DISPATCHED
     else:
         job.status = protocol.JOB_FAILED_STATUS
-        job.error = "The desktop agent is offline. Open the Thantrajnana desktop app and try again."
+        job.error = "The desktop agent is offline. Open the Thanthrajnana desktop app and try again."
     db.commit()
     db.refresh(job)
 

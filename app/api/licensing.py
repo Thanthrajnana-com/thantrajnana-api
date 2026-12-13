@@ -32,7 +32,7 @@ def require_active_license(current_user: User = Depends(get_current_user)) -> Us
         raise HTTPException(
             status_code=LICENSE_REQUIRED_STATUS,
             detail=(
-                "Your Thantrajnana licence has expired. "
+                "Your Thanthrajnana licence has expired. "
                 f"Renew at {get_settings().license_purchase_url} to keep using the studio."
             ),
         )

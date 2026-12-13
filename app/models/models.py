@@ -325,7 +325,7 @@ class WebScratchProject(Base):
 
 
 class Agent(Base):
-    """A Thantrajnana Device Agent installation on a user's computer."""
+    """A Thanthrajnana Device Agent installation on a user's computer."""
 
     __tablename__ = "agents"
 
@@ -333,7 +333,7 @@ class Agent(Base):
     owner_id: Mapped[str | None] = mapped_column(
         Uuid(as_uuid=False), ForeignKey("users.id", ondelete="CASCADE"), index=True
     )
-    name: Mapped[str] = mapped_column(String(160), nullable=False, default="Thantrajnana Agent")
+    name: Mapped[str] = mapped_column(String(160), nullable=False, default="Thanthrajnana Agent")
     platform: Mapped[str] = mapped_column(String(40), nullable=False, default="unknown")
     arch: Mapped[str] = mapped_column(String(40), nullable=False, default="unknown")
     agent_version: Mapped[str] = mapped_column(String(40), nullable=False, default="0.0.0")
