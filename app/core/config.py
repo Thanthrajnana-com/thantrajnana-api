@@ -5,16 +5,16 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
-    app_name: str = "Thantrajnana Unified API"
+    app_name: str = "Thanthrajnana Unified API"
     api_prefix: str = "/api/v1"
     database_url: str = "sqlite:///./thantrajnana.db"
     secret_key: str = "change-this-secret-before-production"
     access_token_expire_minutes: int = 1440
 
     frontend_url: str = "http://localhost:3000"
-    student_frontend_url: str = "http://localhost:3001"
-    teacher_frontend_url: str = "http://localhost:3002"
-    cors_origins: str = "http://localhost:3000,http://127.0.0.1:3000,http://localhost:3001,http://127.0.0.1:3001,http://localhost:3002,http://127.0.0.1:3002"
+    student_frontend_url: str = "http://localhost:3003"
+    teacher_frontend_url: str = "http://localhost:3001"
+    cors_origins: str = "http://localhost:3000,http://127.0.0.1:3000,http://localhost:3001,http://127.0.0.1:3001,http://localhost:3002,http://127.0.0.1:3002,http://localhost:3003,http://127.0.0.1:3003"
     environment: str = "development"
 
     # Licensing. New accounts start on a trial of this length; set to 0 to

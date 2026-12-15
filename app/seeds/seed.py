@@ -36,7 +36,7 @@ COURSE_DATA = [
         "title": "IoT with ESP32",
         "slug": "iot-with-esp32",
         "category": "IoT",
-        "description": "Connect sensors, Wi-Fi and cloud services using ESP32 and the Thantrajnana IoT builder.",
+        "description": "Connect sensors, Wi-Fi and cloud services using ESP32 and the Thanthrajnana IoT builder.",
         "platform_type": "ESP32_BUILDER",
         "accent": "cyan",
         "level": "Intermediate",
@@ -314,7 +314,7 @@ def seed_database(db: Session) -> None:
         Announcement(teacher_id=teacher.id, course_id=courses[0].id, title="Portfolio review clinic", body="Bring your current portfolio project to Thursday's live review. We will focus on mobile responsiveness and accessibility.", priority="HIGH", published_at=now - timedelta(hours=5)),
         Announcement(teacher_id=teacher.id, course_id=courses[1].id, title="ESP32 kit checklist", body="Please confirm that your DHT sensor, jumper wires and USB cable are ready before the next lab.", priority="NORMAL", published_at=now - timedelta(days=1)),
         Announcement(teacher_id=teacher.id, course_id=courses[3].id, title="Robotics challenge week", body="This week's optional challenge is to make your rover choose the direction with the greatest free distance.", priority="NORMAL", published_at=now - timedelta(days=2)),
-        Announcement(teacher_id=teacher.id, course_id=None, title="Monthly showcase registrations open", body="Submit your best project for the Thantrajnana student showcase before the end of this month.", priority="HIGH", published_at=now - timedelta(days=3)),
+        Announcement(teacher_id=teacher.id, course_id=None, title="Monthly showcase registrations open", body="Submit your best project for the Thanthrajnana student showcase before the end of this month.", priority="HIGH", published_at=now - timedelta(days=3)),
     ]
     db.add_all(announcements)
 

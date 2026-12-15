@@ -1,4 +1,4 @@
-# Thantrajnana Unified API
+# Thanthrajnana Unified API
 
 A single FastAPI backend containing:
 

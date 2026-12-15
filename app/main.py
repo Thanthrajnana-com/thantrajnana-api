@@ -40,7 +40,7 @@ async def lifespan(_: FastAPI):
 app = FastAPI(
     title=settings.app_name,
     version="2.0.0",
-    description="Unified Thantrajnana website, student dashboard, teacher dashboard, Arduino/ESP32 studio and web Scratch studio API.",
+    description="Unified Thanthrajnana website, student dashboard, teacher dashboard, Arduino/ESP32 studio and web Scratch studio API.",
     lifespan=lifespan,
 )
 
@@ -84,7 +84,7 @@ app.include_router(agent_ws_router, prefix=settings.api_prefix)
 @app.get("/")
 def root():
     return {
-        "message": "Thantrajnana Unified API is running",
+        "message": "Thanthrajnana Unified API is running",
         "docs": "/docs",
         "api_prefix": settings.api_prefix,
         "modules": ["website", "student-dashboard", "teacher-dashboard", "hardware-studio", "web-studio", "device-agent"],

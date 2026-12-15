@@ -9,7 +9,7 @@ from app.studio.boards import SUPPORTED_BOARDS
 class PairingRequest(BaseModel):
     """Sent by an unpaired agent to obtain a code the user can type."""
 
-    name: str = Field(default="Thantrajnana Agent", min_length=1, max_length=160)
+    name: str = Field(default="Thanthrajnana Agent", min_length=1, max_length=160)
     platform: str = Field(default="unknown", max_length=40)
     arch: str = Field(default="unknown", max_length=40)
     agent_version: str = Field(default="0.0.0", max_length=40)
