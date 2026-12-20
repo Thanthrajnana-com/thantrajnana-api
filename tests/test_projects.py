@@ -263,7 +263,7 @@ def test_the_demo_accounts_come_with_a_class(client, teacher):
     demo = login(client, "student@thantrajnana.com", "Student@123")
     titles = {p["course_title"] for p in mine(client, demo)}
     assert titles == {"Robotics", "Web Development", "IoT"}
-    assert client.get(f"{API}/student/teacher", headers=demo[0]).json()["teacher"]["name"] == "Ananya Rao"
+    assert client.get(f"{API}/student/teacher", headers=demo[0]).json()["teacher"]["name"] == "Prathiksha Shetty"
     with SessionLocal() as db:
         assert db.scalar(select(func.count(Certificate.id)).where(Certificate.course_title == "Robotics")) == 1
         robotics = db.scalar(select(Enrollment).join(Course).where(Course.slug == "robotics", Enrollment.progress_percent == 100))
@@ -313,7 +313,7 @@ def test_joining_shows_the_teacher_and_the_teacher_sees_the_student(client, teac
     student = new_student(client)
     before = len(client.get(f"{API}/teacher/students", headers=teacher[0]).json())
     body = join(client, student, teacher[1])
-    assert body["teacher"]["name"] == "Ananya Rao"
+    assert body["teacher"]["name"] == "Prathiksha Shetty"
     assert body["teacher"]["teacher_code"] == teacher[1]["teacher_code"]
     class_list = client.get(f"{API}/teacher/students", headers=teacher[0]).json()
     assert len(class_list) == before + 1

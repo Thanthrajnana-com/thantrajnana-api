@@ -44,14 +44,15 @@ def seed_demo_classroom(db: Session) -> bool:
     ):
         return False
 
-    by_name = {
-        user.first_name: user
+    by_email = {
+        user.email: user
         for user in db.scalars(select(User).where(User.role == "STUDENT", User.email.like("%@thantrajnana.com")))
     }
-    needed = ["Demo", "Aarav", "Diya", "Rohan", "Meera", "Kabir", "Isha"]
-    if any(name not in by_name for name in needed):
+    # Found by email, which stays the same when a demo account is renamed.
+    needed = [f"{name}@thantrajnana.com" for name in ("student", "aarav", "diya", "rohan", "meera", "kabir", "isha")]
+    if any(email not in by_email for email in needed):
         return False
-    demo, aarav, diya, rohan, meera, kabir, isha = (by_name[name] for name in needed)
+    demo, aarav, diya, rohan, meera, kabir, isha = (by_email[email] for email in needed)
 
     give_teacher_code(db, teacher)
     now = datetime.now(timezone.utc)

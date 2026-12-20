@@ -97,7 +97,7 @@ def test_seeded_certificate_has_a_code_and_the_details(client, student):
     [item] = certificates(client, student)
     assert len(normalise_code(item["verification_code"])) == CODE_LENGTH
     assert item["verification_code"] == format_code(normalise_code(item["verification_code"]))  # K7M4-Q92W-ZC8X
-    assert item["recipient_name"] == "Demo Student"
+    assert item["recipient_name"] == "Abhilash Shetty"
     assert item["course_title"] == item["course"]["title"] == "Robotics"
     assert item["verify_url"].endswith("/verify/" + item["verification_code"])
 
@@ -144,7 +144,7 @@ def test_anyone_can_verify_with_the_code_and_sees_only_whats_printed(client, stu
     assert body == {
         "valid": True,
         "certificate_number": item["certificate_number"],
-        "recipient_name": "Demo Student",
+        "recipient_name": "Abhilash Shetty",
         "course_title": item["course_title"],
         "project_count": 10,
         "issued_at": body["issued_at"],
@@ -191,12 +191,12 @@ def test_a_certificate_keeps_the_name_and_title_it_was_issued_with(client, stude
         db.commit()
     try:
         again = next(item for item in certificates(client, student) if item["id"] == issued["id"])
-        assert again["recipient_name"] == issued["recipient_name"] == "Demo Student"
+        assert again["recipient_name"] == issued["recipient_name"] == "Abhilash Shetty"
         assert again["course_title"] == issued["course_title"]
         assert client.get(f"{API}/certificates/verify/{issued['verification_code']}").json()["course_title"] == issued["course_title"]
     finally:
         with SessionLocal() as db:
-            db.scalar(select(User).where(User.email == "student@thantrajnana.com")).first_name = "Demo"
+            db.scalar(select(User).where(User.email == "student@thantrajnana.com")).first_name = "Abhilash"
             db.get(Course, issued["course"]["id"]).title = issued["course"]["title"]
             db.commit()
 
@@ -221,7 +221,7 @@ def test_certificates_from_before_the_codes_existed_are_completed_not_renumbered
         assert complete_missing_details(db) == 1
         db.refresh(row)
         assert len(row.verification_code) == CODE_LENGTH
-        assert row.recipient_name == "Demo Student"
+        assert row.recipient_name == "Abhilash Shetty"
         assert row.course_title == first["course"]["title"]
         assert row.project_count == db.query(Project).filter_by(course_id=row.course_id).count()
         assert row.certificate_number == first["certificate_number"]  # what was printed stays valid

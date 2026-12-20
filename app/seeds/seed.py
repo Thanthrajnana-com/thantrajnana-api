@@ -24,23 +24,23 @@ def seed_database(db: Session) -> None:
         return
 
     teacher = User(
-        first_name="Ananya",
-        last_name="Rao",
+        first_name="Prathiksha",
+        last_name="Shetty",
         email="teacher@thantrajnana.com",
         password_hash=hash_password("Teacher@123"),
         role="TEACHER",
-        avatar_initials="AR",
+        avatar_initials="PS",
         headline="STEM Educator and Robotics Mentor",
         bio="I help students turn ideas into working software, IoT systems and robots.",
     )
     students = [
         User(
-            first_name="Demo",
-            last_name="Student",
+            first_name="Abhilash",
+            last_name="Shetty",
             email="student@thantrajnana.com",
             password_hash=hash_password("Student@123"),
             role="STUDENT",
-            avatar_initials="DS",
+            avatar_initials="AS",
             headline="Young Innovator",
             bio="Learning web development, IoT and robotics one project at a time.",
         ),
