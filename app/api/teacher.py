@@ -6,14 +6,16 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
 from app.api.dependencies import get_teacher_user
+from app.api.teacher_classroom import student_item
 from app.db.database import get_db
+from app.learning.classroom import Classroom, load_classroom
+from app.learning.views import course_rank
 from app.models import (
     Announcement,
     Assignment,
     AssignmentSubmission,
     Course,
-    Enrollment,
-    Lesson,
+    Project,
     ScheduleEvent,
     TeacherCourse,
     User,
@@ -22,6 +24,7 @@ from app.schemas import (
     AnnouncementCreate,
     AnnouncementItem,
     AssignmentCreate,
+    CourseCompact,
     GradeSubmissionRequest,
     ScheduleCreate,
     ScheduleItem,
@@ -30,7 +33,6 @@ from app.schemas import (
     TeacherCourseCard,
     TeacherDashboardResponse,
     TeacherDashboardStats,
-    TeacherStudentItem,
     TrendPoint,
     UserPublic,
 )
@@ -52,34 +54,6 @@ def _assert_teacher_course(db: Session, teacher_id: str, course_id: str) -> None
     )
     if not link:
         raise HTTPException(status_code=403, detail="You are not assigned to this course")
-
-
-def _course_total_lessons(db: Session, course_id: str) -> int:
-    return int(
-        db.scalar(
-            select(func.count(Lesson.id))
-            .join(Lesson.module)
-            .where(Lesson.module.has(course_id=course_id))
-        )
-        or 0
-    )
-
-
-def _teacher_student_item(db: Session, enrollment: Enrollment) -> TeacherStudentItem:
-    total_lessons = _course_total_lessons(db, enrollment.course_id)
-    return TeacherStudentItem(
-        id=enrollment.student.id,
-        first_name=enrollment.student.first_name,
-        last_name=enrollment.student.last_name,
-        email=enrollment.student.email,
-        course_id=enrollment.course_id,
-        course_title=enrollment.course.title,
-        progress_percent=enrollment.progress_percent,
-        completed_lessons=enrollment.completed_lessons,
-        total_lessons=total_lessons,
-        last_accessed_at=enrollment.last_accessed_at,
-        status=enrollment.status,
-    )
 
 
 def _assignment_item(db: Session, assignment: Assignment) -> TeacherAssignmentItem:
@@ -158,36 +132,51 @@ def _schedule_item(event: ScheduleEvent) -> ScheduleItem:
     )
 
 
-def _teacher_course_card(db: Session, course: Course) -> TeacherCourseCard:
-    enrollments = list(
-        db.scalars(select(Enrollment).where(Enrollment.course_id == course.id))
-    )
-    average_progress = floor(sum(item.progress_percent for item in enrollments) / len(enrollments)) if enrollments else 0
+def _teacher_course_card(db: Session, course: Course, room: Classroom) -> TeacherCourseCard:
+    """One course, seen through the projects this teacher gave out from it."""
+    project_ids = {pid for pid, project in room.projects.items() if project.course_id == course.id}
+    # Per student: how much of what they were given from this course is done.
+    shares: list[int] = []
+    for student_id in room.students:
+        given = room.assigned_ids(student_id) & project_ids
+        if given:
+            shares.append(floor(sum(1 for pid in given if room.complete(student_id, pid)) * 100 / len(given)))
     assignment_ids = list(db.scalars(select(Assignment.id).where(Assignment.course_id == course.id)))
     pending_reviews = int(
         db.scalar(
             select(func.count(AssignmentSubmission.id)).where(
-                AssignmentSubmission.assignment_id.in_(assignment_ids or ["__none__"]),
+                AssignmentSubmission.assignment_id.in_(list(assignment_ids)),
                 AssignmentSubmission.status.in_(["SUBMITTED", "RESUBMITTED"]),
             )
         )
         or 0
     )
-    assignment_count = int(
-        db.scalar(select(func.count(Assignment.id)).where(Assignment.course_id == course.id)) or 0
+    project_count = int(
+        db.scalar(select(func.count(Project.id)).where(Project.course_id == course.id, Project.is_published.is_(True))) or 0
     )
-    at_risk_count = sum(1 for enrollment in enrollments if enrollment.progress_percent < 35)
-    from app.schemas import CourseCompact
-
     return TeacherCourseCard(
         id=course.id,
         course=CourseCompact.model_validate(course),
-        student_count=len(enrollments),
-        average_progress=average_progress,
+        project_count=project_count,
+        student_count=len(shares),
+        average_progress=floor(sum(shares) / len(shares)) if shares else 0,
         pending_reviews=pending_reviews,
-        assignment_count=assignment_count,
-        at_risk_count=at_risk_count,
+        assignment_count=int(db.scalar(select(func.count(Assignment.id)).where(Assignment.course_id == course.id)) or 0),
+        at_risk_count=sum(1 for share in shares if share < 40),
     )
+
+
+def _last_months(now: datetime, count: int) -> list[tuple[tuple[int, int], str]]:
+    """The last `count` months, oldest first, as ((year, month), "Jul")."""
+    names = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+    year, month = now.year, now.month
+    result = []
+    for _ in range(count):
+        result.append(((year, month), names[month - 1]))
+        month -= 1
+        if month == 0:
+            year, month = year - 1, 12
+    return list(reversed(result))
 
 
 @router.get("/dashboard", response_model=TeacherDashboardResponse)
@@ -196,17 +185,8 @@ def dashboard(
     db: Session = Depends(get_db),
 ) -> TeacherDashboardResponse:
     course_ids = _teacher_course_ids(db, current_user.id)
-    courses = list(
-        db.scalars(select(Course).where(Course.id.in_(course_ids or ["__none__"])).order_by(Course.title))
-    )
-    enrollments = list(
-        db.scalars(
-            select(Enrollment)
-            .where(Enrollment.course_id.in_(course_ids or ["__none__"]))
-            .options(selectinload(Enrollment.student), selectinload(Enrollment.course))
-            .order_by(Enrollment.progress_percent)
-        )
-    )
+    courses = sorted(db.scalars(select(Course).where(Course.id.in_(list(course_ids)))), key=course_rank)
+    room = load_classroom(db, current_user)
     assignments = list(
         db.scalars(
             select(Assignment)
@@ -218,7 +198,7 @@ def dashboard(
     submissions = list(
         db.scalars(
             select(AssignmentSubmission)
-            .where(AssignmentSubmission.assignment_id.in_(assignment_ids or ["__none__"]))
+            .where(AssignmentSubmission.assignment_id.in_(list(assignment_ids)))
             .options(
                 selectinload(AssignmentSubmission.student),
                 selectinload(AssignmentSubmission.assignment).selectinload(Assignment.course),
@@ -228,7 +208,11 @@ def dashboard(
         )
     )
     pending_reviews = sum(1 for item in submissions if item.status in {"SUBMITTED", "RESUBMITTED"})
-    avg_completion = floor(sum(item.progress_percent for item in enrollments) / len(enrollments)) if enrollments else 0
+    items = [student_item(room, student) for student in room.students.values()]
+    with_projects = [item for item in items if item.assigned_projects]
+    avg_completion = (
+        floor(sum(item.progress_percent for item in with_projects) / len(with_projects)) if with_projects else 0
+    )
     now = datetime.now(timezone.utc)
     next_week = now + timedelta(days=7)
     assignments_due = int(
@@ -259,31 +243,32 @@ def dashboard(
             .limit(5)
         )
     )
-    at_risk = [item for item in enrollments if item.progress_percent < 40][:6]
-    trend_base = max(4, len(enrollments) - 5)
+    at_risk = sorted((item for item in with_projects if item.progress_percent < 40), key=lambda item: item.progress_percent)[:6]
+    joined = [student.teacher_linked_at for student in room.students.values() if student.teacher_linked_at]
+    months = _last_months(now, 6)
+    per_month = {key: 0 for key, _ in months}
+    for when in joined:
+        key = (when.year, when.month)
+        if key in per_month:
+            per_month[key] += 1
 
     return TeacherDashboardResponse(
         user=UserPublic.model_validate(current_user),
         stats=TeacherDashboardStats(
             active_courses=len(courses),
-            total_students=len({item.student_id for item in enrollments}),
+            total_students=len(room.students),
+            total_groups=len(room.groups),
+            projects_assigned=len({a.project_id for a in room.assignments}),
             pending_reviews=pending_reviews,
             average_completion=avg_completion,
             assignments_due_this_week=assignments_due,
         ),
-        courses=[_teacher_course_card(db, item) for item in courses],
+        courses=[_teacher_course_card(db, item, room) for item in courses],
         recent_submissions=[_submission_item(item) for item in submissions[:5]],
-        at_risk_students=[_teacher_student_item(db, item) for item in at_risk],
+        at_risk_students=at_risk,
         announcements=[_announcement_item(item) for item in announcements],
         schedule=[_schedule_item(item) for item in events],
-        enrollment_trend=[
-            TrendPoint(label=label, value=value)
-            for label, value in zip(
-                ["Feb", "Mar", "Apr", "May", "Jun", "Jul"],
-                [trend_base, trend_base + 2, trend_base + 3, trend_base + 6, trend_base + 8, len(enrollments)],
-                strict=True,
-            )
-        ],
+        enrollment_trend=[TrendPoint(label=label, value=per_month[key]) for key, label in months],
     )
 
 
@@ -293,31 +278,11 @@ def courses(
     db: Session = Depends(get_db),
 ) -> list[TeacherCourseCard]:
     course_ids = _teacher_course_ids(db, current_user.id)
-    records = list(
-        db.scalars(select(Course).where(Course.id.in_(course_ids or ["__none__"])).order_by(Course.title))
+    records = sorted(
+        db.scalars(select(Course).where(Course.id.in_(list(course_ids)))), key=course_rank
     )
-    return [_teacher_course_card(db, item) for item in records]
-
-
-@router.get("/students", response_model=list[TeacherStudentItem])
-def students(
-    course_id: str | None = None,
-    current_user: User = Depends(get_teacher_user),
-    db: Session = Depends(get_db),
-) -> list[TeacherStudentItem]:
-    course_ids = _teacher_course_ids(db, current_user.id)
-    if course_id:
-        _assert_teacher_course(db, current_user.id, course_id)
-        course_ids = [course_id]
-    records = list(
-        db.scalars(
-            select(Enrollment)
-            .where(Enrollment.course_id.in_(course_ids or ["__none__"]))
-            .options(selectinload(Enrollment.student), selectinload(Enrollment.course))
-            .order_by(User.first_name if False else Enrollment.progress_percent.desc())
-        )
-    )
-    return [_teacher_student_item(db, item) for item in records]
+    room = load_classroom(db, current_user)
+    return [_teacher_course_card(db, item, room) for item in records]
 
 
 @router.get("/assignments", response_model=list[TeacherAssignmentItem])
@@ -363,7 +328,7 @@ def submissions(
     )
     query = (
         select(AssignmentSubmission)
-        .where(AssignmentSubmission.assignment_id.in_(assignment_ids or ["__none__"]))
+        .where(AssignmentSubmission.assignment_id.in_(list(assignment_ids)))
         .options(
             selectinload(AssignmentSubmission.student),
             selectinload(AssignmentSubmission.assignment).selectinload(Assignment.course),

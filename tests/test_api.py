@@ -7,6 +7,7 @@ os.environ["SECRET_KEY"] = "test-secret-key-with-at-least-32-characters"
 
 from fastapi.testclient import TestClient  # noqa: E402
 
+from app.db.database import Base, engine  # noqa: E402
 from app.main import app  # noqa: E402
 
 
@@ -20,6 +21,9 @@ def login(client: TestClient, email: str, password: str) -> dict[str, str]:
 
 
 def test_student_and_teacher_workflows():
+    engine.dispose()
+    Base.metadata.drop_all(engine)  # empty tables, whichever database file this run is using
+    engine.dispose()
     if TEST_DB.exists():
         TEST_DB.unlink()
 
@@ -52,5 +56,7 @@ def test_student_and_teacher_workflows():
         forbidden = client.get("/api/v1/teacher/dashboard", headers=student_headers)
         assert forbidden.status_code == 403
 
+    # Drop pooled connections first, or the next test file writes to a deleted file.
+    engine.dispose()
     if TEST_DB.exists():
         TEST_DB.unlink()

@@ -20,6 +20,9 @@ class UserPublic(BaseModel):
     headline: str | None
     bio: str | None
 
+    # Only teachers have one: the ID students type to join them.
+    teacher_code: str | None = None
+
     # Licensing. `license_active` is computed on the model, so the client never
     # has to reimplement the expiry rule.
     license_plan: str
@@ -47,40 +50,113 @@ class CourseCompact(BaseModel):
     duration_weeks: int
 
 
-class LessonCompact(BaseModel):
+class ProjectCompact(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: str
     title: str
-    lesson_type: str
-    duration_minutes: int
+    section: str | None
     order_no: int
-
-
-class ModuleWithLessons(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
-
-    id: str
-    title: str
-    order_no: int
-    lessons: list[LessonCompact]
 
 
 class StudentCourseCard(BaseModel):
     id: str
     course: CourseCompact
     status: str
+    # Out of every project in the course, which is what the certificate needs.
     progress_percent: int
-    completed_lessons: int
-    total_lessons: int
-    total_learning_minutes: int
+    completed_projects: int
+    total_projects: int
+    # How many of them this student's teacher has given them.
+    assigned_projects: int
     last_accessed_at: datetime | None
-    next_lesson: LessonCompact | None
+    next_project: ProjectCompact | None
+
+
+class AssignedProjectItem(BaseModel):
+    """A project a teacher gave to the student, with where the student is."""
+
+    id: str
+    course_id: str
+    course_title: str
+    course_accent: str
+    title: str
+    description: str
+    section: str | None
+    section_tools: str | None
+    order_no: int
+    status: str  # NOT_STARTED, IN_PROGRESS or COMPLETED
+    finished: bool
+    has_quiz: bool
+    quiz_passed: bool
+    quiz_best_percent: int | None
+    has_video: bool
+    has_notebook: bool
+    due_at: datetime | None
+
+
+class QuizQuestionPublic(BaseModel):
+    """A question as the student sees it. The right answer is not in here."""
+
+    id: str
+    question: str
+    options: list[str]
+
+
+class AssignedProjectDetail(AssignedProjectItem):
+    video_url: str | None
+    notebook: str | None
+    questions: list[QuizQuestionPublic]
+    pass_percent: int
 
 
 class StudentCourseDetail(StudentCourseCard):
-    modules: list[ModuleWithLessons]
-    lesson_progress: dict[str, int]
+    projects: list[AssignedProjectItem]
+
+
+class FinishProjectRequest(BaseModel):
+    finished: bool = True
+
+
+class FinishResult(BaseModel):
+    project: "AssignedProjectDetail"
+    certificate_earned: bool
+
+
+class QuizSubmitRequest(BaseModel):
+    # question id -> index of the chosen option; a missing question counts as wrong.
+    answers: dict[str, int] = Field(default_factory=dict)
+
+
+class QuizQuestionResult(BaseModel):
+    question_id: str
+    correct: bool
+    explanation: str | None
+
+
+class QuizResult(BaseModel):
+    correct: int
+    total: int
+    percent: int
+    passed: bool
+    pass_percent: int
+    results: list[QuizQuestionResult]
+    project: AssignedProjectDetail
+    certificate_earned: bool
+
+
+class TeacherInfo(BaseModel):
+    name: str
+    teacher_code: str
+    linked_at: datetime | None
+
+
+class StudentTeacherResponse(BaseModel):
+    teacher: TeacherInfo | None
+
+
+class JoinTeacherRequest(BaseModel):
+    teacher_code: str = Field(min_length=1, max_length=40)
 
 
 class StudentAssignmentItem(BaseModel):
@@ -100,10 +176,6 @@ class StudentAssignmentItem(BaseModel):
 class SubmitAssignmentRequest(BaseModel):
     submission_text: str = Field(min_length=10, max_length=8000)
     project_url: str | None = Field(default=None, max_length=500)
-
-
-class LessonProgressRequest(BaseModel):
-    progress_percent: int = Field(ge=0, le=100)
 
 
 class ProjectCreate(BaseModel):
@@ -140,6 +212,22 @@ class CertificateItem(BaseModel):
     certificate_number: str
     issued_at: datetime
     course: CourseCompact
+    recipient_name: str
+    course_title: str
+    verification_code: str
+    # Where the QR code on the certificate points, so apps do not build it.
+    verify_url: str
+
+
+class CertificateVerification(BaseModel):
+    """What anyone holding a certificate's code may see: nothing more."""
+
+    valid: bool
+    certificate_number: str
+    recipient_name: str
+    course_title: str
+    project_count: int
+    issued_at: datetime
 
 
 class AnnouncementItem(BaseModel):
@@ -174,11 +262,16 @@ class StudentDashboardStats(BaseModel):
     certificates: int
     learning_streak_days: int
     learning_minutes_this_week: int
+    assigned_projects: int
+    completed_projects: int
 
 
 class StudentDashboardResponse(BaseModel):
     user: UserPublic
     stats: StudentDashboardStats
+    teacher: TeacherInfo | None
+    # Projects the teacher gave that are not finished yet, next ones first.
+    assigned_projects: list[AssignedProjectItem]
     courses: list[StudentCourseCard]
     assignments: list[StudentAssignmentItem]
     announcements: list[AnnouncementItem]
@@ -190,6 +283,8 @@ class StudentDashboardResponse(BaseModel):
 class TeacherCourseCard(BaseModel):
     id: str
     course: CourseCompact
+    project_count: int
+    # Students of this teacher who were given at least one project of the course.
     student_count: int
     average_progress: int
     pending_reviews: int
@@ -198,17 +293,111 @@ class TeacherCourseCard(BaseModel):
 
 
 class TeacherStudentItem(BaseModel):
+    """A student who joined the teacher, and how they are doing overall."""
+
     id: str
     first_name: str
     last_name: str
     email: EmailStr
+    linked_at: datetime | None
+    group_names: list[str]
+    assigned_projects: int
+    completed_projects: int
+    progress_percent: int
+    last_active_at: datetime | None
+
+
+class TeacherStudentProject(BaseModel):
+    project_id: str
+    title: str
+    course_title: str
+    section: str | None
+    status: str
+    finished: bool
+    quiz_passed: bool
+    quiz_best_percent: int | None
+    due_at: datetime | None
+
+
+class TeacherStudentDetail(TeacherStudentItem):
+    projects: list[TeacherStudentProject]
+
+
+class GroupMemberItem(BaseModel):
+    id: str
+    name: str
+    email: EmailStr
+
+
+class GroupItem(BaseModel):
+    id: str
+    name: str
+    description: str
+    created_at: datetime
+    members: list[GroupMemberItem]
+    member_count: int
+    project_count: int
+
+
+class GroupCreate(BaseModel):
+    name: str = Field(min_length=2, max_length=120)
+    description: str = Field(default="", max_length=300)
+    student_ids: list[str] = Field(default_factory=list, max_length=500)
+
+
+class GroupUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=2, max_length=120)
+    description: str | None = Field(default=None, max_length=300)
+    # When given, this is the whole new member list.
+    student_ids: list[str] | None = Field(default=None, max_length=500)
+
+
+class CatalogProjectItem(BaseModel):
+    id: str
     course_id: str
     course_title: str
-    progress_percent: int
-    completed_lessons: int
-    total_lessons: int
-    last_accessed_at: datetime | None
-    status: str
+    title: str
+    description: str
+    section: str | None
+    section_tools: str | None
+    order_no: int
+    # Students of this teacher who can see the project right now.
+    student_count: int
+
+
+class CatalogCourseItem(BaseModel):
+    id: str
+    title: str
+    category: str
+    accent: str
+    projects: list[CatalogProjectItem]
+
+
+class ProjectAssignmentCreate(BaseModel):
+    project_ids: list[str] = Field(min_length=1, max_length=60)
+    student_ids: list[str] = Field(default_factory=list, max_length=500)
+    group_ids: list[str] = Field(default_factory=list, max_length=100)
+    due_at: datetime | None = None
+
+
+class ProjectAssignmentItem(BaseModel):
+    id: str
+    project_id: str
+    project_title: str
+    course_title: str
+    target_type: str  # STUDENT or GROUP
+    target_id: str
+    target_name: str
+    student_count: int
+    completed_count: int
+    due_at: datetime | None
+    assigned_at: datetime
+
+
+class ProjectAssignmentResult(BaseModel):
+    created: int
+    already_assigned: int
+    students_reached: int
 
 
 class TeacherAssignmentItem(BaseModel):
@@ -274,6 +463,8 @@ class ScheduleCreate(BaseModel):
 class TeacherDashboardStats(BaseModel):
     active_courses: int
     total_students: int
+    total_groups: int
+    projects_assigned: int
     pending_reviews: int
     average_completion: int
     assignments_due_this_week: int
@@ -317,24 +508,14 @@ class UserResponse(BaseModel):
     is_active: bool
 
 
-class LessonResponse(BaseModel):
+class ProjectSummary(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: str
     title: str
-    description: str | None
-    lesson_type: str
-    duration_minutes: int
+    description: str
+    section: str | None
+    section_tools: str | None
     order_no: int
-    is_free_preview: bool
-
-
-class ModuleResponse(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
-    id: str
-    title: str
-    description: str | None
-    order_no: int
-    lessons: list[LessonResponse]
 
 
 class CourseSummary(BaseModel):
@@ -353,9 +534,19 @@ class CourseSummary(BaseModel):
     is_published: bool
 
 
+class CourseSection(BaseModel):
+    """A level of a course, like "Beginner", and how many projects it has."""
+    title: str | None
+    tools: str | None
+    project_count: int
+
+
 class CourseDetail(CourseSummary):
     description: str
-    modules: list[ModuleResponse]
+    # Only a preview: the first few projects. Enrolled students get them all from /courses/{slug}/projects.
+    projects: list[ProjectSummary]
+    project_count: int
+    sections: list[CourseSection]
 
 
 class CheckoutRequest(BaseModel):

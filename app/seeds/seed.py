@@ -4,89 +4,19 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.security import hash_password
+from app.learning.catalog import install_catalog
+from app.learning.service import give_teacher_code
 from app.models import (
     Announcement,
     Assignment,
     AssignmentSubmission,
-    Certificate,
     Course,
-    CourseModule,
-    Enrollment,
-    Lesson,
-    LessonProgress,
     ScheduleEvent,
     StudentProject,
     TeacherCourse,
     User,
 )
-
-
-COURSE_DATA = [
-    {
-        "title": "Web Development",
-        "slug": "web-development",
-        "category": "Software",
-        "description": "Build responsive websites using visual blocks while learning HTML, CSS and JavaScript concepts.",
-        "platform_type": "WEB_BUILDER",
-        "accent": "violet",
-        "level": "Beginner",
-        "duration_weeks": 12,
-    },
-    {
-        "title": "IoT with ESP32",
-        "slug": "iot-with-esp32",
-        "category": "IoT",
-        "description": "Connect sensors, Wi-Fi and cloud services using ESP32 and the Thanthrajnana IoT builder.",
-        "platform_type": "ESP32_BUILDER",
-        "accent": "cyan",
-        "level": "Intermediate",
-        "duration_weeks": 14,
-    },
-    {
-        "title": "Arduino Embedded Systems",
-        "slug": "arduino-embedded-systems",
-        "category": "Embedded",
-        "description": "Learn digital electronics, sensors and actuators through practical Arduino projects.",
-        "platform_type": "ARDUINO_BUILDER",
-        "accent": "amber",
-        "level": "Beginner",
-        "duration_weeks": 12,
-    },
-    {
-        "title": "Robotics with Arduino",
-        "slug": "robotics-with-arduino",
-        "category": "Robotics",
-        "description": "Create autonomous robots using motors, sensors and visual programming.",
-        "platform_type": "ROBOTICS_BUILDER",
-        "accent": "rose",
-        "level": "Intermediate",
-        "duration_weeks": 16,
-    },
-]
-
-MODULE_TEMPLATES = [
-    (
-        "Foundations",
-        [
-            ("Course orientation", "VIDEO", 12),
-            ("Visual coding essentials", "INTERACTIVE", 24),
-        ],
-    ),
-    (
-        "Build with confidence",
-        [
-            ("Components and data flow", "ARTICLE", 20),
-            ("Guided practice lab", "LAB", 40),
-        ],
-    ),
-    (
-        "Capstone project",
-        [
-            ("Plan your solution", "PROJECT", 30),
-            ("Build, test and present", "PROJECT", 75),
-        ],
-    ),
-]
+from app.seeds.demo_classroom import seed_demo_classroom
 
 
 def seed_database(db: Session) -> None:
@@ -125,81 +55,17 @@ def seed_database(db: Session) -> None:
     db.add_all(students)
     db.flush()
 
-    courses: list[Course] = []
-    lessons_by_course: dict[str, list[Lesson]] = {}
-    for course_data in COURSE_DATA:
-        course = Course(**course_data)
-        db.add(course)
-        db.flush()
-        courses.append(course)
-        lessons_by_course[course.id] = []
-        for module_index, (module_title, lessons) in enumerate(MODULE_TEMPLATES, start=1):
-            module = CourseModule(course_id=course.id, title=module_title, order_no=module_index)
-            db.add(module)
-            db.flush()
-            for lesson_index, (lesson_title, lesson_type, minutes) in enumerate(lessons, start=1):
-                lesson = Lesson(
-                    module_id=module.id,
-                    title=f"{lesson_title}: {course.title}",
-                    lesson_type=lesson_type,
-                    duration_minutes=minutes,
-                    order_no=lesson_index,
-                )
-                db.add(lesson)
-                db.flush()
-                lessons_by_course[course.id].append(lesson)
-        db.add(TeacherCourse(teacher_id=teacher.id, course_id=course.id))
+    give_teacher_code(db, teacher)
 
+    # The four courses and their 45 projects. Same order as the homework,
+    # announcements and schedule below expect.
+    install_catalog(db)
+    by_slug = {course.slug: course for course in db.scalars(select(Course))}
+    courses = [by_slug["web-development"], by_slug["iot"], by_slug["automation"], by_slug["robotics"]]
+    for course in courses:
+        db.add(TeacherCourse(teacher_id=teacher.id, course_id=course.id))
     db.flush()
     now = datetime.now(timezone.utc)
-    progress_matrix = {
-        students[0].email: [82, 57, 34, 100],
-        students[1].email: [68, 42, 0, 0],
-        students[2].email: [91, 76, 44, 0],
-        students[3].email: [39, 28, 73, 35],
-        students[4].email: [84, 61, 55, 79],
-        students[5].email: [24, 18, 31, 22],
-        students[6].email: [96, 70, 62, 48],
-    }
-
-    enrollment_map: dict[tuple[str, str], Enrollment] = {}
-    for student_index, student in enumerate(students):
-        percentages = progress_matrix[student.email]
-        for course_index, course in enumerate(courses):
-            progress = percentages[course_index]
-            if progress == 0 and student_index not in {0, 3, 4, 5, 6}:
-                continue
-            lessons = lessons_by_course[course.id]
-            completed = min(len(lessons), int((progress / 100) * len(lessons)))
-            enrollment = Enrollment(
-                student_id=student.id,
-                course_id=course.id,
-                status="COMPLETED" if progress == 100 else "ACTIVE",
-                progress_percent=progress,
-                completed_lessons=completed,
-                total_learning_minutes=int(sum(item.duration_minutes for item in lessons) * progress / 100),
-                last_accessed_at=now - timedelta(days=(student_index + course_index) % 9, hours=course_index * 2),
-            )
-            db.add(enrollment)
-            db.flush()
-            enrollment_map[(student.id, course.id)] = enrollment
-
-            remaining = progress
-            for lesson in lessons:
-                lesson_progress = min(100, max(0, remaining))
-                if lesson_progress > 0:
-                    db.add(
-                        LessonProgress(
-                            student_id=student.id,
-                            lesson_id=lesson.id,
-                            status="COMPLETED" if lesson_progress == 100 else "IN_PROGRESS",
-                            progress_percent=lesson_progress,
-                            completed_at=(now - timedelta(days=course_index + 2)) if lesson_progress == 100 else None,
-                        )
-                    )
-                remaining -= 100
-
-    db.flush()
 
     assignments = [
         Assignment(
@@ -301,15 +167,6 @@ def seed_database(db: Session) -> None:
     ]
     db.add_all(projects)
 
-    db.add(
-        Certificate(
-            student_id=students[0].id,
-            course_id=courses[3].id,
-            certificate_number=f"TJ-{now.year}-ROBO-{students[0].id[:6].upper()}",
-            issued_at=now - timedelta(days=14),
-        )
-    )
-
     announcements = [
         Announcement(teacher_id=teacher.id, course_id=courses[0].id, title="Portfolio review clinic", body="Bring your current portfolio project to Thursday's live review. We will focus on mobile responsiveness and accessibility.", priority="HIGH", published_at=now - timedelta(hours=5)),
         Announcement(teacher_id=teacher.id, course_id=courses[1].id, title="ESP32 kit checklist", body="Please confirm that your DHT sensor, jumper wires and USB cable are ready before the next lab.", priority="NORMAL", published_at=now - timedelta(days=1)),
@@ -326,3 +183,4 @@ def seed_database(db: Session) -> None:
     ]
     db.add_all(schedule)
     db.commit()
+    seed_demo_classroom(db)

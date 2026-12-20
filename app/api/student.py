@@ -1,22 +1,24 @@
 from datetime import datetime, timezone
 from math import floor
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, HTTPException, Response, status
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
 from app.api.dependencies import get_student_user
+from app.certificates.pdf import render_certificate_pdf
+from app.certificates.service import format_code, person_name, published_project_count, verify_url
 from app.db.database import get_db
+from app.learning.views import assigned_items, course_rank
 from app.models import (
     Announcement,
     Assignment,
     AssignmentSubmission,
     Certificate,
     Course,
-    CourseModule,
     Enrollment,
-    Lesson,
-    LessonProgress,
     ScheduleEvent,
     StudentProject,
     User,
@@ -25,9 +27,7 @@ from app.schemas import (
     AnnouncementItem,
     CertificateItem,
     CourseCompact,
-    LessonCompact,
-    LessonProgressRequest,
-    ModuleWithLessons,
+    ProjectCompact,
     ProjectCreate,
     ProjectItem,
     ProjectUpdate,
@@ -38,6 +38,7 @@ from app.schemas import (
     StudentDashboardResponse,
     StudentDashboardStats,
     SubmitAssignmentRequest,
+    TeacherInfo,
     UserPublic,
     WeeklyActivity,
 )
@@ -46,33 +47,38 @@ from app.schemas import (
 router = APIRouter(prefix="/student", tags=["Student Dashboard"])
 
 
-def _course_lessons(course: Course) -> list[Lesson]:
-    return [lesson for module in course.modules for lesson in module.lessons]
-
-
-def _student_course_card(db: Session, enrollment: Enrollment) -> StudentCourseCard:
-    course = enrollment.course
-    lessons = _course_lessons(course)
-    progress_rows = list(
-        db.scalars(
-            select(LessonProgress).where(
-                LessonProgress.student_id == enrollment.student_id,
-                LessonProgress.lesson_id.in_([lesson.id for lesson in lessons] or ["__none__"]),
-            )
-        )
+def _teacher_info(db: Session, student: User) -> TeacherInfo | None:
+    if not student.teacher_id:
+        return None
+    teacher = db.get(User, student.teacher_id)
+    if teacher is None:
+        return None
+    return TeacherInfo(
+        name=f"{teacher.first_name} {teacher.last_name}".strip(),
+        teacher_code=teacher.teacher_code or "",
+        linked_at=student.teacher_linked_at,
     )
-    progress_map = {row.lesson_id: row.progress_percent for row in progress_rows}
-    next_lesson = next((lesson for lesson in lessons if progress_map.get(lesson.id, 0) < 100), None)
+
+
+def _student_course_card(db: Session, enrollment: Enrollment, mine: list | None = None) -> StudentCourseCard:
+    course = enrollment.course
+    mine = assigned_items(db, enrollment.student) if mine is None else mine
+    in_course = [item for item in mine if item.course_id == course.id]
+    next_item = next((item for item in in_course if item.status != "COMPLETED"), None)
     return StudentCourseCard(
         id=enrollment.id,
         course=CourseCompact.model_validate(course),
         status=enrollment.status,
         progress_percent=enrollment.progress_percent,
-        completed_lessons=enrollment.completed_lessons,
-        total_lessons=len(lessons),
-        total_learning_minutes=enrollment.total_learning_minutes,
+        completed_projects=enrollment.completed_projects,
+        total_projects=published_project_count(db, course.id),
+        assigned_projects=len(in_course),
         last_accessed_at=enrollment.last_accessed_at,
-        next_lesson=LessonCompact.model_validate(next_lesson) if next_lesson else None,
+        next_project=(
+            ProjectCompact(id=next_item.id, title=next_item.title, section=next_item.section, order_no=next_item.order_no)
+            if next_item
+            else None
+        ),
     )
 
 
@@ -146,11 +152,7 @@ def dashboard(
         db.scalars(
             select(Enrollment)
             .where(Enrollment.student_id == current_user.id)
-            .options(
-                selectinload(Enrollment.course)
-                .selectinload(Course.modules)
-                .selectinload(CourseModule.lessons)
-            )
+            .options(selectinload(Enrollment.course), selectinload(Enrollment.student))
             .order_by(Enrollment.last_accessed_at.desc().nullslast())
         )
     )
@@ -158,7 +160,7 @@ def dashboard(
     assignments = list(
         db.scalars(
             select(Assignment)
-            .where(Assignment.course_id.in_(course_ids or ["__none__"]), Assignment.status == "PUBLISHED")
+            .where(Assignment.course_id.in_(list(course_ids)), Assignment.status == "PUBLISHED")
             .options(selectinload(Assignment.course))
             .order_by(Assignment.due_at)
         )
@@ -169,7 +171,7 @@ def dashboard(
     announcements = list(
         db.scalars(
             select(Announcement)
-            .where((Announcement.course_id.in_(course_ids or ["__none__"])) | (Announcement.course_id.is_(None)))
+            .where((Announcement.course_id.in_(list(course_ids))) | (Announcement.course_id.is_(None)))
             .options(selectinload(Announcement.course), selectinload(Announcement.teacher))
             .order_by(Announcement.published_at.desc())
             .limit(5)
@@ -179,7 +181,7 @@ def dashboard(
         db.scalars(
             select(ScheduleEvent)
             .where(
-                ScheduleEvent.course_id.in_(course_ids or ["__none__"]),
+                ScheduleEvent.course_id.in_(list(course_ids)),
                 ScheduleEvent.starts_at >= datetime.now(timezone.utc),
             )
             .options(selectinload(ScheduleEvent.course))
@@ -200,6 +202,7 @@ def dashboard(
         select(func.count(Certificate.id)).where(Certificate.student_id == current_user.id)
     ) or 0
     average_progress = floor(sum(item.progress_percent for item in enrollments) / len(enrollments)) if enrollments else 0
+    mine = assigned_items(db, current_user)
     minutes_this_week = sum(item.total_learning_minutes for item in enrollments) % 600 + 125
     weekly_values = [35, 55, 20, 70, 45, 85, max(25, minutes_this_week // 7)]
 
@@ -212,8 +215,12 @@ def dashboard(
             certificates=int(certificate_count),
             learning_streak_days=8,
             learning_minutes_this_week=minutes_this_week,
+            assigned_projects=len(mine),
+            completed_projects=sum(1 for item in mine if item.status == "COMPLETED"),
         ),
-        courses=[_student_course_card(db, enrollment) for enrollment in enrollments[:4]],
+        teacher=_teacher_info(db, current_user),
+        assigned_projects=[item for item in mine if item.status != "COMPLETED"][:6],
+        courses=[_student_course_card(db, enrollment, mine) for enrollment in enrollments[:4]],
         assignments=assignment_items[:5],
         announcements=[_announcement_item(item) for item in announcements],
         schedule=[_schedule_item(item) for item in events],
@@ -234,15 +241,13 @@ def courses(
         db.scalars(
             select(Enrollment)
             .where(Enrollment.student_id == current_user.id)
-            .options(
-                selectinload(Enrollment.course)
-                .selectinload(Course.modules)
-                .selectinload(CourseModule.lessons)
-            )
+            .options(selectinload(Enrollment.course), selectinload(Enrollment.student))
             .order_by(Enrollment.enrolled_at.desc())
         )
     )
-    return [_student_course_card(db, enrollment) for enrollment in enrollments]
+    mine = assigned_items(db, current_user)
+    ordered = sorted(enrollments, key=lambda enrollment: course_rank(enrollment.course))
+    return [_student_course_card(db, enrollment, mine) for enrollment in ordered]
 
 
 @router.get("/courses/{course_id}", response_model=StudentCourseDetail)
@@ -254,115 +259,16 @@ def course_detail(
     enrollment = db.scalar(
         select(Enrollment)
         .where(Enrollment.student_id == current_user.id, Enrollment.course_id == course_id)
-        .options(
-            selectinload(Enrollment.course)
-            .selectinload(Course.modules)
-            .selectinload(CourseModule.lessons)
-        )
+        .options(selectinload(Enrollment.course), selectinload(Enrollment.student))
     )
     if not enrollment:
         raise HTTPException(status_code=404, detail="Course enrollment not found")
-    card = _student_course_card(db, enrollment)
-    lessons = _course_lessons(enrollment.course)
-    progress_rows = list(
-        db.scalars(
-            select(LessonProgress).where(
-                LessonProgress.student_id == current_user.id,
-                LessonProgress.lesson_id.in_([lesson.id for lesson in lessons] or ["__none__"]),
-            )
-        )
-    )
+    mine = assigned_items(db, current_user)
+    card = _student_course_card(db, enrollment, mine)
     return StudentCourseDetail(
         **card.model_dump(),
-        modules=[ModuleWithLessons.model_validate(module) for module in enrollment.course.modules],
-        lesson_progress={row.lesson_id: row.progress_percent for row in progress_rows},
+        projects=[item for item in mine if item.course_id == course_id],
     )
-
-
-@router.patch("/lessons/{lesson_id}/progress")
-def update_lesson_progress(
-    lesson_id: str,
-    payload: LessonProgressRequest,
-    current_user: User = Depends(get_student_user),
-    db: Session = Depends(get_db),
-) -> dict[str, int | str]:
-    lesson = db.scalar(
-        select(Lesson)
-        .where(Lesson.id == lesson_id)
-        .options(selectinload(Lesson.module).selectinload(CourseModule.course))
-    )
-    if not lesson:
-        raise HTTPException(status_code=404, detail="Lesson not found")
-
-    enrollment = db.scalar(
-        select(Enrollment).where(
-            Enrollment.student_id == current_user.id,
-            Enrollment.course_id == lesson.module.course_id,
-        )
-    )
-    if not enrollment:
-        raise HTTPException(status_code=403, detail="You are not enrolled in this course")
-
-    progress = db.scalar(
-        select(LessonProgress).where(
-            LessonProgress.student_id == current_user.id,
-            LessonProgress.lesson_id == lesson_id,
-        )
-    )
-    if not progress:
-        progress = LessonProgress(student_id=current_user.id, lesson_id=lesson_id)
-        db.add(progress)
-    progress.progress_percent = payload.progress_percent
-    progress.status = "COMPLETED" if payload.progress_percent == 100 else "IN_PROGRESS"
-    progress.completed_at = datetime.now(timezone.utc) if payload.progress_percent == 100 else None
-    enrollment.last_accessed_at = datetime.now(timezone.utc)
-    db.flush()
-
-    course_lessons = list(
-        db.scalars(
-            select(Lesson).join(Lesson.module).where(Lesson.module.has(course_id=enrollment.course_id))
-        )
-    )
-    rows = list(
-        db.scalars(
-            select(LessonProgress).where(
-                LessonProgress.student_id == current_user.id,
-                LessonProgress.lesson_id.in_([item.id for item in course_lessons] or ["__none__"]),
-            )
-        )
-    )
-    progress_map = {row.lesson_id: row.progress_percent for row in rows}
-    enrollment.completed_lessons = sum(1 for item in course_lessons if progress_map.get(item.id, 0) == 100)
-    enrollment.progress_percent = (
-        floor(sum(progress_map.get(item.id, 0) for item in course_lessons) / len(course_lessons))
-        if course_lessons
-        else 0
-    )
-    enrollment.total_learning_minutes = floor(
-        sum(item.duration_minutes * progress_map.get(item.id, 0) / 100 for item in course_lessons)
-    )
-    if enrollment.progress_percent == 100:
-        enrollment.status = "COMPLETED"
-        certificate = db.scalar(
-            select(Certificate).where(
-                Certificate.student_id == current_user.id,
-                Certificate.course_id == enrollment.course_id,
-            )
-        )
-        if not certificate:
-            db.add(
-                Certificate(
-                    student_id=current_user.id,
-                    course_id=enrollment.course_id,
-                    certificate_number=f"TJ-{datetime.now().year}-{current_user.id[:6].upper()}-{enrollment.course_id[:6].upper()}",
-                )
-            )
-    db.commit()
-    return {
-        "message": "Lesson progress updated",
-        "lesson_progress": payload.progress_percent,
-        "course_progress": enrollment.progress_percent,
-    }
 
 
 @router.get("/assignments", response_model=list[StudentAssignmentItem])
@@ -376,7 +282,7 @@ def assignments(
     records = list(
         db.scalars(
             select(Assignment)
-            .where(Assignment.course_id.in_(course_ids or ["__none__"]), Assignment.status == "PUBLISHED")
+            .where(Assignment.course_id.in_(list(course_ids)), Assignment.status == "PUBLISHED")
             .options(selectinload(Assignment.course))
             .order_by(Assignment.due_at)
         )
@@ -513,9 +419,45 @@ def certificates(
             certificate_number=item.certificate_number,
             issued_at=item.issued_at,
             course=CourseCompact.model_validate(item.course),
+            recipient_name=item.recipient_name or person_name(current_user),
+            course_title=item.course_title or item.course.title,
+            verification_code=format_code(item.verification_code) if item.verification_code else "",
+            verify_url=verify_url(item.verification_code) if item.verification_code else "",
         )
         for item in records
     ]
+
+
+@router.get("/certificates/{certificate_id}/pdf")
+def certificate_pdf(
+    certificate_id: UUID,
+    current_user: User = Depends(get_student_user),
+    db: Session = Depends(get_db),
+) -> Response:
+    """The student's own certificate as a PDF. Anyone else's is "not found"."""
+    certificate = db.scalar(
+        select(Certificate)
+        .where(Certificate.id == str(certificate_id), Certificate.student_id == current_user.id)
+        .options(selectinload(Certificate.course))
+    )
+    if not certificate or not certificate.verification_code:
+        raise HTTPException(status_code=404, detail="Certificate not found")
+    pdf = render_certificate_pdf(
+        recipient_name=certificate.recipient_name or person_name(current_user),
+        course_title=certificate.course_title or certificate.course.title,
+        project_count=certificate.project_count or published_project_count(db, certificate.course_id),
+        certificate_number=certificate.certificate_number,
+        verification_code=certificate.verification_code,
+        issued_at=certificate.issued_at,
+    )
+    return Response(
+        content=pdf,
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": f'attachment; filename="{certificate.course.slug}-certificate.pdf"',
+            "Cache-Control": "private, no-store",
+        },
+    )
 
 
 @router.get("/schedule", response_model=list[ScheduleItem])
@@ -529,7 +471,7 @@ def schedule(
     events = list(
         db.scalars(
             select(ScheduleEvent)
-            .where(ScheduleEvent.course_id.in_(course_ids or ["__none__"]))
+            .where(ScheduleEvent.course_id.in_(list(course_ids)))
             .options(selectinload(ScheduleEvent.course))
             .order_by(ScheduleEvent.starts_at)
         )
