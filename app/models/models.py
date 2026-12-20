@@ -3,7 +3,20 @@ from datetime import datetime, timezone
 
 from decimal import Decimal
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, Numeric, String, Text, UniqueConstraint, Uuid, func
+from sqlalchemy import (
+    JSON,
+    Boolean,
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    Integer,
+    Numeric,
+    String,
+    Text,
+    UniqueConstraint,
+    Uuid,
+    func,
+)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.database import Base
@@ -32,6 +45,15 @@ class User(Base):
     # A null expiry is perpetual, which is what SITE licences use.
     license_plan: Mapped[str] = mapped_column(String(20), default="TRIAL", nullable=False, index=True)
     license_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    # A teacher's own ID, like "T-8K3M2Q". Students type it to join the teacher.
+    teacher_code: Mapped[str | None] = mapped_column(String(12), unique=True, index=True)
+    # For a student: the teacher they joined, if any. Nobody sees projects
+    # until a teacher assigns them, so this decides what a student sees.
+    teacher_id: Mapped[str | None] = mapped_column(
+        Uuid(as_uuid=False), ForeignKey("users.id", ondelete="SET NULL"), index=True
+    )
+    teacher_linked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
@@ -77,8 +99,8 @@ class Course(Base):
     is_published: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
-    modules: Mapped[list["CourseModule"]] = relationship(
-        back_populates="course", cascade="all, delete-orphan", order_by="CourseModule.order_no"
+    projects: Mapped[list["Project"]] = relationship(
+        back_populates="course", cascade="all, delete-orphan", order_by="Project.order_no"
     )
     teacher_links: Mapped[list["TeacherCourse"]] = relationship(
         back_populates="course", cascade="all, delete-orphan"
@@ -88,34 +110,138 @@ class Course(Base):
     )
 
 
-class CourseModule(Base):
-    __tablename__ = "course_modules"
+class Project(Base):
+    """One project in a course. Projects are what students build and what
+    certificates count; a course is a list of them."""
+
+    __tablename__ = "projects"
+    __table_args__ = (UniqueConstraint("course_id", "slug", name="uq_project_course_slug"),)
 
     id: Mapped[str] = mapped_column(Uuid(as_uuid=False), primary_key=True, default=uuid_str)
     course_id: Mapped[str] = mapped_column(Uuid(as_uuid=False), ForeignKey("courses.id", ondelete="CASCADE"), index=True)
+    slug: Mapped[str] = mapped_column(String(120), nullable=False)
     title: Mapped[str] = mapped_column(String(200), nullable=False)
-    description: Mapped[str | None] = mapped_column(Text)
+    description: Mapped[str] = mapped_column(Text, default="")
+    # Some courses are split in levels, like "Beginner" with "HTML + CSS".
+    section: Mapped[str | None] = mapped_column(String(60))
+    section_tools: Mapped[str | None] = mapped_column(String(100))
     order_no: Mapped[int] = mapped_column(Integer, default=1)
+    # Learning material. All empty until someone loads it; the screens say so.
+    video_url: Mapped[str | None] = mapped_column(String(500))
+    notebook: Mapped[str | None] = mapped_column(Text)
+    is_published: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
-    course: Mapped[Course] = relationship(back_populates="modules")
-    lessons: Mapped[list["Lesson"]] = relationship(
-        back_populates="module", cascade="all, delete-orphan", order_by="Lesson.order_no"
+    course: Mapped[Course] = relationship(back_populates="projects")
+    questions: Mapped[list["QuizQuestion"]] = relationship(
+        back_populates="project", cascade="all, delete-orphan", order_by="QuizQuestion.order_no"
     )
 
 
-class Lesson(Base):
-    __tablename__ = "lessons"
+class QuizQuestion(Base):
+    """A multiple-choice question in a project's quiz."""
+
+    __tablename__ = "quiz_questions"
 
     id: Mapped[str] = mapped_column(Uuid(as_uuid=False), primary_key=True, default=uuid_str)
-    module_id: Mapped[str] = mapped_column(Uuid(as_uuid=False), ForeignKey("course_modules.id", ondelete="CASCADE"), index=True)
-    title: Mapped[str] = mapped_column(String(200), nullable=False)
-    description: Mapped[str | None] = mapped_column(Text)
-    lesson_type: Mapped[str] = mapped_column(String(30), default="VIDEO")
-    duration_minutes: Mapped[int] = mapped_column(Integer, default=15)
+    project_id: Mapped[str] = mapped_column(Uuid(as_uuid=False), ForeignKey("projects.id", ondelete="CASCADE"), index=True)
     order_no: Mapped[int] = mapped_column(Integer, default=1)
-    is_free_preview: Mapped[bool] = mapped_column(Boolean, default=False)
+    question: Mapped[str] = mapped_column(Text, nullable=False)
+    # A list of answer texts. Students never get `correct_index` before they answer.
+    options: Mapped[list[str]] = mapped_column(JSON, nullable=False)
+    correct_index: Mapped[int] = mapped_column(Integer, nullable=False)
+    explanation: Mapped[str | None] = mapped_column(Text)
 
-    module: Mapped[CourseModule] = relationship(back_populates="lessons")
+    project: Mapped[Project] = relationship(back_populates="questions")
+
+
+class ProjectProgress(Base):
+    """Where one student is with one project."""
+
+    __tablename__ = "project_progress"
+    __table_args__ = (UniqueConstraint("student_id", "project_id", name="uq_student_project"),)
+
+    id: Mapped[str] = mapped_column(Uuid(as_uuid=False), primary_key=True, default=uuid_str)
+    student_id: Mapped[str] = mapped_column(Uuid(as_uuid=False), ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    project_id: Mapped[str] = mapped_column(Uuid(as_uuid=False), ForeignKey("projects.id", ondelete="CASCADE"), index=True)
+    # Set when the student taps "I finished this project".
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Best quiz score so far, and when the pass mark was first reached.
+    quiz_best_percent: Mapped[int | None] = mapped_column(Integer)
+    quiz_passed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+    project: Mapped[Project] = relationship()
+
+
+class QuizAttempt(Base):
+    __tablename__ = "quiz_attempts"
+
+    id: Mapped[str] = mapped_column(Uuid(as_uuid=False), primary_key=True, default=uuid_str)
+    student_id: Mapped[str] = mapped_column(Uuid(as_uuid=False), ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    project_id: Mapped[str] = mapped_column(Uuid(as_uuid=False), ForeignKey("projects.id", ondelete="CASCADE"), index=True)
+    correct: Mapped[int] = mapped_column(Integer, nullable=False)
+    total: Mapped[int] = mapped_column(Integer, nullable=False)
+    percent: Mapped[int] = mapped_column(Integer, nullable=False)
+    passed: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class StudentGroup(Base):
+    """A teacher's group of students, such as a class or a team."""
+
+    __tablename__ = "student_groups"
+    __table_args__ = (UniqueConstraint("teacher_id", "name", name="uq_group_teacher_name"),)
+
+    id: Mapped[str] = mapped_column(Uuid(as_uuid=False), primary_key=True, default=uuid_str)
+    teacher_id: Mapped[str] = mapped_column(Uuid(as_uuid=False), ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    description: Mapped[str] = mapped_column(String(300), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    members: Mapped[list["StudentGroupMember"]] = relationship(
+        back_populates="group", cascade="all, delete-orphan"
+    )
+
+
+class StudentGroupMember(Base):
+    __tablename__ = "student_group_members"
+    __table_args__ = (UniqueConstraint("group_id", "student_id", name="uq_group_student"),)
+
+    id: Mapped[str] = mapped_column(Uuid(as_uuid=False), primary_key=True, default=uuid_str)
+    group_id: Mapped[str] = mapped_column(Uuid(as_uuid=False), ForeignKey("student_groups.id", ondelete="CASCADE"), index=True)
+    student_id: Mapped[str] = mapped_column(Uuid(as_uuid=False), ForeignKey("users.id", ondelete="CASCADE"), index=True)
+
+    group: Mapped[StudentGroup] = relationship(back_populates="members")
+
+
+class ProjectAssignment(Base):
+    """A teacher gives a project to one student or to a whole group.
+
+    A student sees a project when a row names them, or names a group they are
+    in, and the teacher is the one they joined.
+    """
+
+    __tablename__ = "project_assignments"
+    __table_args__ = (
+        UniqueConstraint("teacher_id", "project_id", "student_id", name="uq_assignment_student_target"),
+        UniqueConstraint("teacher_id", "project_id", "group_id", name="uq_assignment_group_target"),
+        CheckConstraint(
+            "(student_id IS NOT NULL AND group_id IS NULL) OR (student_id IS NULL AND group_id IS NOT NULL)",
+            name="ck_assignment_one_target",
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(Uuid(as_uuid=False), primary_key=True, default=uuid_str)
+    teacher_id: Mapped[str] = mapped_column(Uuid(as_uuid=False), ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    project_id: Mapped[str] = mapped_column(Uuid(as_uuid=False), ForeignKey("projects.id", ondelete="CASCADE"), index=True)
+    student_id: Mapped[str | None] = mapped_column(Uuid(as_uuid=False), ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    group_id: Mapped[str | None] = mapped_column(Uuid(as_uuid=False), ForeignKey("student_groups.id", ondelete="CASCADE"), index=True)
+    due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    assigned_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    project: Mapped[Project] = relationship()
+    group: Mapped[StudentGroup | None] = relationship()
 
 
 class TeacherCourse(Base):
@@ -140,28 +266,14 @@ class Enrollment(Base):
     course_id: Mapped[str] = mapped_column(Uuid(as_uuid=False), ForeignKey("courses.id", ondelete="CASCADE"), index=True)
     status: Mapped[str] = mapped_column(String(30), default="ACTIVE", index=True)
     progress_percent: Mapped[int] = mapped_column(Integer, default=0)
-    completed_lessons: Mapped[int] = mapped_column(Integer, default=0)
+    # The column kept its old name; it now counts finished projects.
+    completed_projects: Mapped[int] = mapped_column("completed_lessons", Integer, default=0)
     total_learning_minutes: Mapped[int] = mapped_column(Integer, default=0)
     enrolled_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     last_accessed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     student: Mapped[User] = relationship(back_populates="enrollments", foreign_keys=[student_id])
     course: Mapped[Course] = relationship(back_populates="enrollments")
-
-
-class LessonProgress(Base):
-    __tablename__ = "lesson_progress"
-    __table_args__ = (UniqueConstraint("student_id", "lesson_id", name="uq_student_lesson"),)
-
-    id: Mapped[str] = mapped_column(Uuid(as_uuid=False), primary_key=True, default=uuid_str)
-    student_id: Mapped[str] = mapped_column(Uuid(as_uuid=False), ForeignKey("users.id", ondelete="CASCADE"), index=True)
-    lesson_id: Mapped[str] = mapped_column(Uuid(as_uuid=False), ForeignKey("lessons.id", ondelete="CASCADE"), index=True)
-    status: Mapped[str] = mapped_column(String(30), default="NOT_STARTED")
-    progress_percent: Mapped[int] = mapped_column(Integer, default=0)
-    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
-
-    lesson: Mapped[Lesson] = relationship()
 
 
 class Assignment(Base):
@@ -229,6 +341,13 @@ class Certificate(Base):
     course_id: Mapped[str] = mapped_column(Uuid(as_uuid=False), ForeignKey("courses.id", ondelete="CASCADE"), index=True)
     certificate_number: Mapped[str] = mapped_column(String(80), unique=True, index=True)
     issued_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    # Long random code for the QR code and the public verify page.
+    verification_code: Mapped[str | None] = mapped_column(String(32), unique=True, index=True)
+    # The name and course title as they were on the day of issue.
+    recipient_name: Mapped[str | None] = mapped_column(String(160))
+    course_title: Mapped[str | None] = mapped_column(String(200))
+    # How many projects the student finished to earn it.
+    project_count: Mapped[int | None] = mapped_column(Integer)
 
     course: Mapped[Course] = relationship()
 

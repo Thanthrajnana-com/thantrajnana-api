@@ -9,14 +9,19 @@ from app.agent.routers.devices import router as agent_devices_router
 from app.agent.routers.pairing import router as agent_pairing_router
 from app.agent.routers.ws import router as agent_ws_router
 from app.api.auth import router as auth_router
+from app.api.certificates import router as certificates_router
 from app.api.common import router as common_router
 from app.api.commerce import router as commerce_router
 from app.api.courses import router as courses_router
 from app.api.student import router as student_router
+from app.api.student_learning import router as student_learning_router
 from app.api.teacher import router as teacher_router
+from app.api.teacher_classroom import router as teacher_classroom_router
+from app.certificates.service import complete_missing_details
 from app.core.config import settings
 from app.db.database import Base, SessionLocal, engine
 from app.db.migrate import run_additive_migrations
+from app.learning.catalog import prepare_learning
 from app.seeds.seed import seed_database
 from app.studio.routers.projects import router as hardware_projects_router
 from app.studio.routers.toolchain import router as studio_toolchain_router
@@ -32,6 +37,12 @@ async def lifespan(_: FastAPI):
     db = SessionLocal()
     try:
         seed_database(db)
+        # Courses are lists of projects; teachers get IDs; the old lessons go.
+        prepare_learning(db)
+        # Certificates issued before they had a verification code get one now.
+        updated = complete_missing_details(db)
+        if updated:
+            print(f"[certificates] completed {updated} certificate(s)")
     finally:
         db.close()
     yield
@@ -72,7 +83,10 @@ app.include_router(common_router, prefix=settings.api_prefix)
 app.include_router(courses_router, prefix=settings.api_prefix)
 app.include_router(commerce_router, prefix=settings.api_prefix)
 app.include_router(student_router, prefix=settings.api_prefix)
+app.include_router(student_learning_router, prefix=settings.api_prefix)
+app.include_router(certificates_router, prefix=settings.api_prefix)
 app.include_router(teacher_router, prefix=settings.api_prefix)
+app.include_router(teacher_classroom_router, prefix=settings.api_prefix)
 app.include_router(hardware_projects_router, prefix=f"{settings.api_prefix}/studio")
 app.include_router(studio_toolchain_router, prefix=f"{settings.api_prefix}/studio")
 app.include_router(web_projects_router, prefix=f"{settings.api_prefix}/studio")

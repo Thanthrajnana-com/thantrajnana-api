@@ -17,6 +17,26 @@ ADDITIVE_COLUMNS: list[tuple[str, str, str]] = [
     ("users", "license_plan", "VARCHAR(20)"),
     ("users", "license_expires_at", "TIMESTAMP WITH TIME ZONE"),
     ("scratch_projects", "user_id", "VARCHAR(36)"),
+    ("certificates", "verification_code", "VARCHAR(32)"),
+    ("certificates", "recipient_name", "VARCHAR(160)"),
+    ("certificates", "course_title", "VARCHAR(200)"),
+    ("certificates", "project_count", "INTEGER"),
+    ("users", "teacher_code", "VARCHAR(12)"),
+    ("users", "teacher_id", "UUID REFERENCES users (id) ON DELETE SET NULL"),
+    ("users", "teacher_linked_at", "TIMESTAMP WITH TIME ZONE"),
+]
+
+# (table, statement). `create_all` only builds indexes together with a new
+# table, so an index on a column added above has to be created here. Both
+# SQLite and PostgreSQL understand IF NOT EXISTS.
+ADDITIVE_INDEXES: list[tuple[str, str]] = [
+    (
+        "certificates",
+        "CREATE UNIQUE INDEX IF NOT EXISTS ix_certificates_verification_code "
+        "ON certificates (verification_code)",
+    ),
+    ("users", "CREATE UNIQUE INDEX IF NOT EXISTS ix_users_teacher_code ON users (teacher_code)"),
+    ("users", "CREATE INDEX IF NOT EXISTS ix_users_teacher_id ON users (teacher_id)"),
 ]
 
 # Applied only to rows that predate the column.
@@ -26,8 +46,13 @@ BACKFILLS: list[tuple[str, str]] = [
 
 
 def _sqlite_type(ddl_type: str) -> str:
-    # SQLite has no timezone-aware timestamp type; it stores them as TEXT.
-    return "TIMESTAMP" if ddl_type.startswith("TIMESTAMP") else ddl_type
+    # SQLite has no timezone-aware timestamp type and no UUID type; it stores
+    # them as TEXT.
+    if ddl_type.startswith("TIMESTAMP"):
+        return "TIMESTAMP"
+    if ddl_type.startswith("UUID"):
+        return "VARCHAR(36)" + ddl_type[len("UUID") :]
+    return ddl_type
 
 
 def run_additive_migrations(engine: Engine) -> list[str]:
@@ -48,6 +73,10 @@ def run_additive_migrations(engine: Engine) -> list[str]:
             statement = f"ALTER TABLE {table} ADD COLUMN {column} {ddl_type}"
             connection.execute(text(statement))
             applied.append(statement)
+
+        for table, statement in ADDITIVE_INDEXES:
+            if table in tables:
+                connection.execute(text(statement))
 
         for table, statement in BACKFILLS:
             if table in tables:
