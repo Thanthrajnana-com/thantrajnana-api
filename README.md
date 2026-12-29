@@ -35,8 +35,26 @@ Swagger: `http://127.0.0.1:8000/docs`
 
 ## Demo accounts
 
+Created for local development only. With `ENVIRONMENT=production` they are never created.
+
 - Student: `student@thantrajnana.com` / `Student@123`
 - Teacher: `teacher@thantrajnana.com` / `Teacher@123`
+
+## Production
+
+The Docker image runs with `ENVIRONMENT=production`. Pass these when starting it:
+
+- `SECRET_KEY`: at least 32 random characters. The API will not start without one.
+- `DATABASE_URL`: a PostgreSQL database.
+- `CORS_ORIGINS`, `FRONTEND_URL`, `STUDENT_FRONTEND_URL`, `TEACHER_FRONTEND_URL`: your site addresses.
+
+Create the first teacher account inside the running container:
+
+```bash
+docker exec -it <container> python -m app.create_teacher
+```
+
+A database copied from development still holds the demo accounts; start production on an empty one.
 
 ## PostgreSQL
 

@@ -16,6 +16,7 @@ from dataclasses import dataclass, field
 from sqlalchemy import inspect, select, text
 from sqlalchemy.orm import Session
 
+from app.core.config import settings
 from app.models import Course, Project
 
 
@@ -266,5 +267,5 @@ def prepare_learning(db: Session) -> None:
     if result["courses_renamed"] or result["projects_created"]:
         print(f"[learning] catalog: {result['courses_renamed']} course(s) renamed, {result['projects_created']} project(s) added")
     db.commit()
-    if seed_demo_classroom(db):
+    if settings.demo_data_enabled and seed_demo_classroom(db):
         print("[learning] demo class created for the demo teacher")

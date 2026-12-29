@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 import tempfile
@@ -59,7 +60,19 @@ def _write_sketch(temp_root: str, code: str) -> Path:
     return sketch_dir
 
 
-def _run(command: list[str]) -> ToolchainResult:
+def _sandbox(temp_root: str) -> dict:
+    """Run the compiler as ``arduino_compile_user`` with none of the API's secrets."""
+    user = settings.arduino_compile_user
+    if not user:
+        return {}
+    for path in (Path(temp_root), *Path(temp_root).rglob("*")):
+        shutil.chown(path, user=user)
+    env = {key: value for key, value in os.environ.items() if key.startswith("ARDUINO_DIRECTORIES_")}
+    env.update(PATH=os.defpath + ":/usr/local/bin", HOME=temp_root)
+    return {"user": user, "group": user, "extra_groups": [], "env": env}
+
+
+def _run(command: list[str], temp_root: str) -> ToolchainResult:
     started = time.perf_counter()
     try:
         completed = subprocess.run(
@@ -68,6 +81,7 @@ def _run(command: list[str]) -> ToolchainResult:
             text=True,
             timeout=settings.arduino_cli_timeout_seconds,
             check=False,
+            **_sandbox(temp_root),
         )
         duration_ms = int((time.perf_counter() - started) * 1000)
         return ToolchainResult(
@@ -103,7 +117,7 @@ def compile_sketch(board_id: str, code: str) -> ToolchainResult:
             "default",
             str(sketch_dir),
         ]
-        return _run(command)
+        return _run(command, temp_root)
 
 
 def upload_sketch(board_id: str, port: str, code: str) -> ToolchainResult:
@@ -129,4 +143,4 @@ def upload_sketch(board_id: str, port: str, code: str) -> ToolchainResult:
             "default",
             str(sketch_dir),
         ]
-        return _run(command)
+        return _run(command, temp_root)

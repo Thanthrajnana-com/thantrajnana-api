@@ -36,7 +36,8 @@ async def lifespan(_: FastAPI):
         print(f"[migrate] {statement}")
     db = SessionLocal()
     try:
-        seed_database(db)
+        if settings.demo_data_enabled:
+            seed_database(db)
         # Courses are lists of projects; teachers get IDs; the old lessons go.
         prepare_learning(db)
         # Certificates issued before they had a verification code get one now.

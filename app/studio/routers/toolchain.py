@@ -1,6 +1,7 @@
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from serial.tools import list_ports
 
+from app.api.licensing import require_active_license
 from app.core.config import settings
 from app.studio.boards import SUPPORTED_BOARDS
 from app.studio.schemas import (
@@ -53,7 +54,7 @@ def get_serial_ports() -> list[SerialPortResponse]:
     ]
 
 
-@router.post("/compile", response_model=ToolchainResult)
+@router.post("/compile", response_model=ToolchainResult, dependencies=[Depends(require_active_license)])
 def compile_code(payload: CompileRequest) -> ToolchainResult:
     try:
         return compile_sketch(payload.board_id, payload.code)
@@ -61,7 +62,7 @@ def compile_code(payload: CompileRequest) -> ToolchainResult:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
 
 
-@router.post("/upload", response_model=ToolchainResult)
+@router.post("/upload", response_model=ToolchainResult, dependencies=[Depends(require_active_license)])
 def upload_code(payload: UploadRequest) -> ToolchainResult:
     available_ports = {port.device for port in list_ports.comports()}
     if payload.port not in available_ports:
