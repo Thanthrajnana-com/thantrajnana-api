@@ -35,7 +35,7 @@ There is no Alembic. On every start, `app/main.py`'s lifespan runs these steps, 
 
 1. `Base.metadata.create_all`: creates missing **tables** only.
 2. `app/db/migrate.py`: adds missing **columns** and their indexes to existing tables. A new column on an existing model must be added to `ADDITIVE_COLUMNS` (and `ADDITIVE_INDEXES` if indexed), or it will be missing on existing databases. Renames, type changes and real backfills need a proper migration, not an entry here.
-3. `app/seeds/seed.py`: demo accounts, only if the demo teacher does not exist yet.
+3. `app/seeds/seed.py`: demo accounts, only if the demo teacher does not exist yet. Skipped, like the demo class, when `ENVIRONMENT=production`.
 4. `app/learning/catalog.py` `prepare_learning`: installs the course catalog, gives teachers a teacher ID, and builds the demo class (`app/seeds/demo_classroom.py`).
 5. `app/certificates/service.py` `complete_missing_details`: gives older certificates a verification code.
 

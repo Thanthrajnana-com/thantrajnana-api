@@ -1,6 +1,6 @@
 from functools import lru_cache
 
-from pydantic import Field
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -16,6 +16,8 @@ class Settings(BaseSettings):
     teacher_frontend_url: str = "http://localhost:3001"
     cors_origins: str = "http://localhost:3000,http://127.0.0.1:3000,http://localhost:3001,http://127.0.0.1:3001,http://localhost:3002,http://127.0.0.1:3002,http://localhost:3003,http://127.0.0.1:3003"
     environment: str = "development"
+    # Demo accounts with published passwords. Never created in production.
+    seed_demo_data: bool = True
 
     # Licensing. New accounts start on a trial of this length; set to 0 to
     # issue perpetual licences instead (used for site-wide installs).
@@ -25,6 +27,9 @@ class Settings(BaseSettings):
     arduino_cli_path: str = "arduino-cli"
     arduino_cli_timeout_seconds: int = Field(default=180, ge=10, le=900)
     enable_device_upload: bool = True
+    # Unprivileged account that runs the compiler, so a sketch cannot read the
+    # server's files or settings. Set by the Docker image; needs a root API process.
+    arduino_compile_user: str | None = None
 
     model_config = SettingsConfigDict(
         env_file=".env",
@@ -32,6 +37,25 @@ class Settings(BaseSettings):
         case_sensitive=False,
         extra="ignore",
     )
+
+    @property
+    def is_production(self) -> bool:
+        return self.environment.strip().lower() == "production"
+
+    @property
+    def demo_data_enabled(self) -> bool:
+        return self.seed_demo_data and not self.is_production
+
+    @model_validator(mode="after")
+    def refuse_unsafe_production_settings(self):
+        if not self.is_production:
+            return self
+        key = self.secret_key
+        if len(key) < 32 or key.startswith(("change-this", "replace-with")):
+            raise ValueError("Set SECRET_KEY to a random value of at least 32 characters in production.")
+        if self.database_url.startswith("sqlite"):
+            raise ValueError("Set DATABASE_URL to a PostgreSQL database in production.")
+        return self
 
     @property
     def cors_origin_list(self) -> list[str]:
