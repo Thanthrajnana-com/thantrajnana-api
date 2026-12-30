@@ -36,7 +36,7 @@ def new_student(client):
     n = next(_counter)
     response = client.post(
         f"{API}/auth/register",
-        json={"first_name": "Pupil", "last_name": f"Number{n}", "email": f"pupil{n}@example.com", "password": "a-long-password"},
+        json={"first_name": "Pupil", "last_name": f"Number{n}", "email": f"pupil{n}@example.com", "phone": f"98{n:08d}", "password": "a-long-password"},
     )
     assert response.status_code == 201, response.text
     body = response.json()

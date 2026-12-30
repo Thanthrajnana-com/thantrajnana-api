@@ -25,6 +25,7 @@ def register(client: TestClient) -> dict[str, str]:
             "first_name": "Agent",
             "last_name": "Tester",
             "email": email,
+            "phone": f"9{uuid.uuid4().int % 10**9:09d}",
             "password": "TestPassw0rd!",
         },
     )

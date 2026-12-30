@@ -4,6 +4,7 @@ from sqlalchemy.orm import Session
 
 from app.api.dependencies import get_current_user
 from app.api.licensing import initial_license_expiry
+from app.core.phone import saved_forms
 from app.core.security import create_access_token, hash_password, verify_password
 from app.db.database import get_db
 from app.models import User
@@ -18,8 +19,8 @@ def register(payload: UserRegister, db: Session = Depends(get_db)) -> TokenRespo
     email = payload.email.lower()
     if db.scalar(select(User).where(User.email == email)):
         raise HTTPException(status_code=400, detail="Email is already registered")
-    if payload.phone and db.scalar(select(User).where(User.phone == payload.phone)):
-        raise HTTPException(status_code=400, detail="Phone number is already registered")
+    if db.scalar(select(User).where(User.phone.in_(saved_forms(payload.phone))).limit(1)):
+        raise HTTPException(status_code=400, detail="Mobile number is already registered")
     initials = (payload.first_name[:1] + (payload.last_name or "")[:1]).upper() or "TJ"
     user = User(
         first_name=payload.first_name.strip(),

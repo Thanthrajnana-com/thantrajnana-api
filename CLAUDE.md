@@ -70,6 +70,7 @@ Public course data is a preview:
 ## Auth, roles and licences
 
 - Users log in with JWT bearer tokens (`app/api/dependencies.py`), valid for 24h by default. Use `get_current_user`, `get_student_user` or `get_teacher_user` (`role` is `STUDENT` or `TEACHER`).
+- `/auth/register` needs a mobile number (`app/core/phone.py`). The website and both studios repeat the rule in their `mobile.ts`. Accounts made before this rule may have no number, so the column stays nullable.
 - Studio features also depend on `require_active_license` (`app/api/licensing.py`), which answers 402 once a user's `license_plan`/`license_expires_at` lapses. New accounts start on a `TRIAL_PERIOD_DAYS` trial.
 
 ## Device agent and studios

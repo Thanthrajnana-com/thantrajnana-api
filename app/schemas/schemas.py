@@ -1,6 +1,8 @@
 from datetime import datetime
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
+
+from app.core.phone import normalise_mobile
 
 
 class UserLogin(BaseModel):
@@ -493,8 +495,13 @@ class UserRegister(BaseModel):
     first_name: str = Field(min_length=2, max_length=100)
     last_name: str | None = Field(default=None, max_length=100)
     email: EmailStr
-    phone: str | None = None
+    phone: str
     password: str = Field(min_length=8, max_length=128)
+
+    @field_validator("phone")
+    @classmethod
+    def check_phone(cls, value: str) -> str:
+        return normalise_mobile(value)
 
 
 class UserResponse(BaseModel):

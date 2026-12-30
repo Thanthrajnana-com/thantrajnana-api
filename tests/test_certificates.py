@@ -124,7 +124,7 @@ def test_the_pdf_needs_the_right_student(client, student):
 
     registered = client.post(
         f"{API}/auth/register",
-        json={"first_name": "Other", "last_name": "Pupil", "email": "other.pupil@example.com", "password": "a-long-password"},
+        json={"first_name": "Other", "last_name": "Pupil", "email": "other.pupil@example.com", "phone": "9000000001", "password": "a-long-password"},
     )
     assert registered.status_code in (200, 201), registered.text
     other = {"Authorization": f"Bearer {registered.json()['access_token']}"}
